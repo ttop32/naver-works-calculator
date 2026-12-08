@@ -4,7 +4,7 @@
 
 **홈 화면** (`home.worksmobile.com`) — "나의 근로 시간" 위젯 아래에 합계 박스를 붙입니다. 근태 페이지까지 들어가지 않아도 바로 보입니다.
 
-**근무 통계 페이지** (`*.worksmobile.com/my-space/work-statistics`) — 상단 요약 박스에 합계 두 줄을 추가하고, 검색 버튼 옆에 `csv 다운로드` 버튼을 만듭니다.
+**근무 통계 페이지** (`workplace.worksmobile.com/v/my-work/work-statistics`, 구 주소 `*.worksmobile.com/my-space/work-statistics`) — 상단 요약 박스에 합계 두 줄을 추가하고, 검색 버튼 옆에 `csv 다운로드` 버튼을 만듭니다.
 
 ## 표시되는 두 값
 

@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         Naver Works Calculator
 // @namespace    http://tampermonkey.net/
-// @version      0.0.20
+// @version      0.0.23
 // @description  Calculate total work remain time
 // @author       K
 // @match        *://*.worksmobile.com/my-space/work-statistics
+// @match        *://workplace.worksmobile.com/v/my-work/work-statistics*
 // @match        *://home.worksmobile.com/*
 // @icon         data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==
 // @grant        GM_xmlhttpRequest
@@ -31,8 +32,10 @@
     /* ===============================
      * utils
      * =============================== */
-    const getWorkUrl = (origin, userId, fromDate, toDate) =>
-        `${origin}/my-space/work-statistics/list?fromDate=${fromDate}&toDate=${toDate}&empId=${userId}&chkWorkingDay=N&_=${Date.now()}`;
+    const TOKEN_URL = `${WORKPLACE_ORIGIN}/apigw/auth-jwt/access-token`;
+    const JWT_VALUE_PATH = 'URL||/{t}/{c}/{e}/||-5';
+    const getWorkUrl = (fromDate, toDate) =>
+        `${WORKPLACE_ORIGIN}/apigw/tca/-/r2/user/work-status?fromDate=${fromDate}&toDate=${toDate}&chkWorkingDay=N`;
 
     const formatTime = (totalDiff) => {
         const sign = totalDiff < 0 ? '-' : '+';
@@ -60,29 +63,28 @@
     // Cross-origin friendly GET → JSON.
     // GM_xmlhttpRequest 가 있으면 사용(CORS 우회 + 대상 도메인 쿠키 전송).
     // 없으면 same-origin 전용 fetch 로 폴백 (work-statistics 페이지에서만 유효).
-    const getJson = (url) => new Promise((resolve, reject) => {
+    const getText = (url, headers = {}) => new Promise((resolve, reject) => {
         if (gmRequest) {
             gmRequest({
                 method: 'GET',
                 url,
                 withCredentials: true,
-                headers: { Referer: `${WORKPLACE_ORIGIN}/my-space/work-statistics` },
+                headers: { Referer: `${WORKPLACE_ORIGIN}/v/my-work/work-statistics`, ...headers },
                 onload: (res) => {
                     if (res.status < 200 || res.status >= 300) {
                         reject(new Error(`HTTP ${res.status}`));
                         return;
                     }
-                    try {
-                        resolve(JSON.parse(res.responseText));
-                    } catch (e) {
-                        reject(e);
-                    }
+                    resolve(res.responseText);
                 },
                 onerror: () => reject(new Error('GM xmlHttpRequest 네트워크 오류')),
             });
         } else {
-            fetch(url, { credentials: 'include' })
-                .then(r => r.json())
+            fetch(url, { credentials: 'include', headers })
+                .then(r => {
+                    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                    return r.text();
+                })
                 .then(resolve)
                 .catch(reject);
         }
@@ -92,7 +94,7 @@
      * data
      * =============================== */
     const parseWorkTimes = (data) =>
-        data.data.list
+        (data.data || data).list
             .filter(item =>
                 item.sumWorkTime &&
                 item.sumWorkTime !== '0000' &&
@@ -151,10 +153,14 @@
         return { workTimes, total, totalUntilToday };
     };
 
-    const fetchWorkTimes = async (origin, userId) => {
+    const fetchWorkTimes = async () => {
         const { fromDate, toDate } = getMonthRange();
-        return getJson(getWorkUrl(origin, userId, fromDate, toDate))
-            .then(parseWorkTimes)
+        return getText(TOKEN_URL)
+            .then(token => getText(getWorkUrl(fromDate, toDate), {
+                Authorization: token.trim(),
+                'jwt-value-path': JWT_VALUE_PATH,
+            }))
+            .then(text => parseWorkTimes(JSON.parse(text)))
             .catch(err => {
                 console.error('[NW Calculator]', err);
                 return [];
@@ -318,51 +324,17 @@
 
         if (content.querySelector(`#${HOME_BOX_ID}`)) return true; // 이미 주입됨
 
-        // 네이티브 클래스만 사용 → 위젯 기존 박스와 동일한 스타일/간격(.my_work_hours_box + .my_work_hours_box)
-        // 고정 높이(260px) 위젯이 넘치지 않도록 제목 + 값 1줄로 압축, 값은 네이티브와 같은 H:MM 표기.
-        const box = document.createElement('div');
-        box.id = HOME_BOX_ID;
-        box.className = 'my_work_hours_box';
-        box.innerHTML = `
-            <div class="my_work_hours">
-                <div class="title">총 추가 근로 시간</div>
-                <div class="work_hours">
-                    <strong>${formatSignedHM(total)}</strong><span>전체</span>
-                    <strong style="margin-left:8px">${formatSignedHM(totalUntilToday)}</strong><span>오늘까지</span>
-                </div>
-            </div>`;
+        const titles = content.querySelectorAll('.my_work_hours .title');
+        const title = titles[titles.length - 1];
+        if (!title) return false;
 
-        const area = content.querySelector('.my_work_hours_area') || content;
-        area.appendChild(box);
+        const span = document.createElement('span');
+        span.id = HOME_BOX_ID;
+        span.style.cssText = 'float:right;font-weight:bold';
+        span.textContent = `${formatSignedHM(total)} 전체 · ${formatSignedHM(totalUntilToday)} 오늘까지`;
+        title.appendChild(span);
         return true;
     };
-
-    // 홈 페이지에서 empId 조회 (window.__NUXT__.state.userId) — 폴백용
-    const getHomeEmpId = () => {
-        try {
-            const w = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;
-            const s = w.__NUXT__ && w.__NUXT__.state;
-            if (!s) return null;
-            return s.userId || s.userIdNo || (s.user && s.user.userId) || null;
-        } catch (e) {
-            return null;
-        }
-    };
-
-    // workplace work-statistics 페이지 HTML 에서 empId 추출.
-    // → "되는" 워크플레이스 페이지와 100% 동일한 empId 를 사용하기 위함.
-    const fetchEmpIdFromWorkplace = () => new Promise((resolve) => {
-        gmRequest({
-            method: 'GET',
-            url: `${WORKPLACE_ORIGIN}/my-space/work-statistics`,
-            withCredentials: true,
-            onload: (res) => {
-                const m = res.responseText.match(/empId:\s*'([^']+)'/);
-                resolve(m ? m[1] : null);
-            },
-            onerror: () => resolve(null),
-        });
-    });
 
     /* ===============================
      * main
@@ -379,15 +351,7 @@
             return;
         }
 
-        // 워크플레이스 페이지와 동일 방식(HTML 의 empId)으로 먼저 시도, 실패 시 __NUXT__ 폴백
-        const empId = (await fetchEmpIdFromWorkplace()) || getHomeEmpId();
-        if (!empId) {
-            console.warn('[NW Calculator] empId 를 찾지 못했습니다.');
-            return;
-        }
-        console.log('[NW Calculator] empId:', empId);
-
-        const workTimes = await fetchWorkTimes(WORKPLACE_ORIGIN, empId);
+        const workTimes = await fetchWorkTimes();
         const { total, totalUntilToday } = computeTotals(workTimes);
 
         console.log('[NW Calculator] Total (whole month):', total);
@@ -403,21 +367,18 @@
     }
 
     // ---- work-statistics 페이지 (기존 동작) ----
-    const getUserId = async () => {
-        const html = await fetch(location.href).then(r => r.text());
-        const match = html.match(/empId:\s*'([^']+)'/);
-        return match?.[1];
-    };
-
-    const userId = await getUserId();
-    if (!userId) return;
-
-    const workTimes = await fetchWorkTimes(location.origin, userId);
+    const workTimes = await fetchWorkTimes();
     const { total, totalUntilToday } = computeTotals(workTimes);
 
     console.log('Total (whole month):', total);
     console.log('Total (until today):', totalUntilToday);
 
-    updateDOM(workTimes, total, totalUntilToday);
+    const timer = setInterval(() => {
+        if (findSummaryBody()) {
+            clearInterval(timer);
+            updateDOM(workTimes, total, totalUntilToday);
+        }
+    }, 500);
+    setTimeout(() => clearInterval(timer), 15000);
 
 })();

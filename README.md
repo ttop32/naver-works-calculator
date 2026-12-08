@@ -3,7 +3,7 @@
 Naver Works(웍스모바일) 근로시간 화면에 **총 추가 근로 시간**(반차 포함 / 제외)을 표시하고,
 월별 근로시간을 CSV 로 내려받을 수 있게 해주는 Tampermonkey 유저스크립트.
 
-- 근무 통계 페이지(`*.worksmobile.com/my-space/work-statistics`): 상단 요약 박스에 합계 2줄 추가 + `csv 다운로드` 버튼
+- 근무 통계 페이지(`workplace.worksmobile.com/v/my-work/work-statistics`, 구 주소 `*.worksmobile.com/my-space/work-statistics`): 상단 요약 박스에 합계 2줄 추가 + `csv 다운로드` 버튼
 - 홈(`home.worksmobile.com`): "나의 근로 시간" 위젯에 합계 박스 주입
 
 표시하는 두 값은 이렇게 나뉩니다.
